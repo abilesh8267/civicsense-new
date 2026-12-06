@@ -1,0 +1,6 @@
+{
+  "name": "CivicSense",
+  "description": "Smart civic complaint reporting, AI triage, interactive geolocation, and municipal administration platform.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

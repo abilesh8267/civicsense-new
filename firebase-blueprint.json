@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Citizen or administrator profile document isolated for PII protection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["citizen", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Administrator role allowlist document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Full civic complaint record including private citizen reporter info, coordinates, AI triage metadata, and administrative remarks.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackingId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "reporterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reporterEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Roads & Potholes",
+            "Streetlights & Power",
+            "Water Supply & Leakage",
+            "Drainage & Flooding",
+            "Waste & Sanitation",
+            "Traffic & Signals",
+            "Parks & Public Spaces",
+            "Public Safety & Hazards",
+            "Other Civic Issue"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2500
+        },
+        "location": {
+          "type": "object",
+          "description": "Geolocation coordinates and structured manual/geocoded address."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "imageStorageProvider": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "under_review", "in_progress", "resolved", "rejected"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "adminRemarks": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "clusterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "aiAnalysis": {
+          "type": "object",
+          "description": "AI classification, severity, explainability, and duplicate candidates."
+        },
+        "timeline": {
+          "type": "array",
+          "description": "Bounded status history array (max 20 entries)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "trackingId",
+        "reporterUid",
+        "reporterName",
+        "reporterEmail",
+        "category",
+        "title",
+        "description",
+        "location",
+        "status",
+        "priority",
+        "isPublic",
+        "timeline",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicComplaint": {
+      "title": "PublicComplaint",
+      "description": "PII-free public tracking and community map projection keyed by trackingId.",
+      "type": "object",
+      "properties": {
+        "trackingId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "complaintId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 160
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "locality": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "under_review", "in_progress", "resolved", "rejected"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "adminRemarks": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "timeline": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "trackingId",
+        "complaintId",
+        "reporterUid",
+        "category",
+        "title",
+        "area",
+        "status",
+        "priority",
+        "isPublic",
+        "timeline",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated by user UID."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Admin role grants verified in Firestore security rules."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Full civic complaint documents accessible only to the owning citizen or authorized administrators."
+    },
+    "/public_complaints/{trackingId}": {
+      "schema": { "$ref": "#/entities/PublicComplaint" },
+      "description": "PII-free tracking projection for lookup by trackingId and public community map when isPublic is true."
+    }
+  }
+}

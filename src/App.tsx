@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onIdTokenChanged, type User } from 'firebase/auth';
 import { LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { ComplaintWizard } from './components/ComplaintWizard.tsx';
@@ -8,7 +8,15 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { MyComplaintsView } from './components/MyComplaintsView.tsx';
 import { TrackComplaintView } from './components/TrackComplaintView.tsx';
 import { fetchApiHealth } from './lib/apiClient.ts';
-import { auth, checkIsUserAdmin, ensureUserProfile, signInWithGoogle, signOutUser } from './lib/firebase.ts';
+import {
+  auth,
+  checkIsUserAdmin,
+  ensureUserProfile,
+  formatFirebaseAuthError,
+  processRedirectSignIn,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase.ts';
 
 type ActiveTab = 'report' | 'track' | 'my' | 'admin';
 
@@ -49,7 +57,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+    let active = true;
+    processRedirectSignIn().catch((err) => {
+      if (active) {
+        setAuthError(formatFirebaseAuthError(err));
+      }
+    });
+
+    const unsubscribe = onIdTokenChanged(auth, async (currentUser) => {
+      if (!active) return;
       setUser(currentUser);
       if (currentUser) {
         try {
@@ -57,10 +73,13 @@ export default function App() {
             currentUser.getIdToken(),
             checkIsUserAdmin(currentUser),
           ]);
+          if (!active) return;
           setIdToken(token);
           setIsAdmin(adminFlag);
+          setAuthError(null);
           void ensureUserProfile(currentUser).catch(() => {});
         } catch {
+          if (!active) return;
           setIdToken(null);
           setIsAdmin(false);
         }
@@ -70,18 +89,24 @@ export default function App() {
       }
       setAuthReady(true);
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const handleSignIn = useCallback(async () => {
     setAuthError(null);
     try {
       const signedIn = await signInWithGoogle();
-      const token = await signedIn.getIdToken();
-      setIdToken(token);
-      setIsAdmin(await checkIsUserAdmin(signedIn));
+      if (signedIn) {
+        const token = await signedIn.getIdToken();
+        setIdToken(token);
+        setIsAdmin(await checkIsUserAdmin(signedIn));
+      }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in was cancelled or blocked.');
+      setAuthError(formatFirebaseAuthError(err));
     }
   }, []);
 

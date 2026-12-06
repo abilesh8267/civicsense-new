@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, ImagePlus, RefreshCw, Trash2, UploadCloud, AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import { uploadEvidenceImage } from '../lib/apiClient.ts';
 import { auth } from '../lib/firebase.ts';
@@ -17,7 +17,7 @@ interface ImageUploaderProps {
   value: UploadedEvidence | null;
   onChange: (evidence: UploadedEvidence | null) => void;
   onPreparedChange?: (prepared: PreparedImage | null) => void;
-  onRequireSignIn: () => void;
+  onRequireSignIn: () => Promise<void> | void;
 }
 
 function formatBytes(bytes: number): string {
@@ -43,48 +43,66 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
 
-  const runUpload = async (img: PreparedImage) => {
-    let activeToken = idToken;
+  const getFreshToken = useCallback(async (): Promise<string | null> => {
     if (auth.currentUser) {
       try {
-        activeToken = await auth.currentUser.getIdToken();
+        return await auth.currentUser.getIdToken();
       } catch {
-        // Fall back to prop idToken if token refresh fails
+        return idToken;
       }
     }
+    return idToken;
+  }, [idToken]);
 
-    if (!activeToken) {
-      setErrorMsg('Please sign in with Google before uploading evidence photos.');
-      setErrorCode('AUTH_REQUIRED');
-      onRequireSignIn();
-      return;
+  const runUpload = useCallback(
+    async (img: PreparedImage) => {
+      let activeToken = await getFreshToken();
+
+      if (!activeToken) {
+        await onRequireSignIn();
+        activeToken = await getFreshToken();
+      }
+
+      if (!activeToken) {
+        setErrorMsg('Please sign in with Google before uploading evidence photos.');
+        setErrorCode('AUTH_REQUIRED');
+        return;
+      }
+
+      setIsUploading(true);
+      setProgress(5);
+      setErrorMsg(null);
+      setErrorCode(null);
+
+      const res = await uploadEvidenceImage(img.blob, img.filename, activeToken, (pct) => {
+        setProgress(pct);
+      });
+
+      setIsUploading(false);
+
+      if (!res.ok || !res.data?.url) {
+        setErrorMsg(res.error || 'Server or cloud storage error while saving the photo. Please try again.');
+        setErrorCode(res.errorCode || 'UPLOAD_FAILED');
+        onChange(null);
+        return;
+      }
+
+      onChange({
+        url: res.data.url,
+        storageKey: res.data.storageKey,
+        provider: res.data.provider,
+        prepared: img,
+      });
+    },
+    [getFreshToken, onChange, onRequireSignIn]
+  );
+
+  // Automatically upload a selected photo once the user finishes signing in
+  useEffect(() => {
+    if (idToken && prepared && !value?.url && !isUploading && errorCode === 'AUTH_REQUIRED') {
+      void runUpload(prepared);
     }
-
-    setIsUploading(true);
-    setProgress(5);
-    setErrorMsg(null);
-    setErrorCode(null);
-
-    const res = await uploadEvidenceImage(img.blob, img.filename, activeToken, (pct) => {
-      setProgress(pct);
-    });
-
-    setIsUploading(false);
-
-    if (!res.ok || !res.data?.url) {
-      setErrorMsg(res.error || 'Server or cloud storage error while saving the photo. Please try again.');
-      setErrorCode(res.errorCode || 'UPLOAD_FAILED');
-      onChange(null);
-      return;
-    }
-
-    onChange({
-      url: res.data.url,
-      storageKey: res.data.storageKey,
-      provider: res.data.provider,
-      prepared: img,
-    });
-  };
+  }, [idToken, prepared, value?.url, isUploading, errorCode, runUpload]);
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -147,7 +165,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       <input
         ref={galleryInputRef}
         type="file"
-        accept="image/jpeg,image/jpg,image/png,image/webp"
+        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/jpg,image/png,image/webp"
         className="hidden"
         onChange={handleFileSelect}
         aria-label="Choose evidence photo from gallery"
@@ -155,7 +173,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/jpeg,image/jpg,image/png,image/webp"
+        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/jpg,image/png,image/webp"
         capture="environment"
         className="hidden"
         onChange={handleFileSelect}

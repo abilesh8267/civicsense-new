@@ -198,56 +198,47 @@ export async function uploadToPersistentCloudStorage(
   // 1. Vercel Blob (official @vercel/blob SDK)
   const blobToken = getCleanBlobToken();
   if (blobToken || hasVercelOidcBlobConfig()) {
-    try {
+    const preferPrivate =
+      extractCleanEnv('BLOB_ACCESS')?.toLowerCase() === 'private' ||
+      extractCleanEnv('VERCEL_BLOB_ACCESS')?.toLowerCase() === 'private';
+
+    const uploadVercelBlobWithAccess = async (access: 'public' | 'private') => {
       const result = await put(uniqueName, buffer, {
-        access: 'public',
+        access,
         contentType: mimeType,
         addRandomSuffix: false,
         ...(blobToken ? { token: blobToken } : {}),
       });
-
       if (!result?.url) {
         return {
-          ok: false,
+          ok: false as const,
           status: 502,
           errorCode: 'VERCEL_BLOB_INVALID_RESPONSE',
           error: 'Vercel Blob did not return a persistent URL.',
         };
       }
-
+      const key = result.pathname || uniqueName;
       return {
-        ok: true,
+        ok: true as const,
         data: {
-          url: result.url,
-          storageKey: result.pathname || uniqueName,
-          provider: 'vercel-blob',
+          url: access === 'private' ? `/api/blob/view?pathname=${encodeURIComponent(key)}` : result.url,
+          storageKey: key,
+          provider: 'vercel-blob' as const,
           sizeBytes: buffer.length,
           mimeType,
         },
       };
+    };
+
+    try {
+      return await uploadVercelBlobWithAccess(preferPrivate ? 'private' : 'public');
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
 
       // Handle Private Vercel Blob stores gracefully by uploading with private access and serving via /api/blob/view
-      if (/private store|cannot use public access/i.test(rawMessage)) {
+      if (!preferPrivate && /private\s*store|cannot\s+use\s+public\s+access|public\s+access\s+(is\s+)?not\s+allowed/i.test(rawMessage)) {
         try {
-          const privateResult = await put(uniqueName, buffer, {
-            access: 'private',
-            contentType: mimeType,
-            addRandomSuffix: false,
-            ...(blobToken ? { token: blobToken } : {}),
-          });
-          const key = privateResult.pathname || uniqueName;
-          return {
-            ok: true,
-            data: {
-              url: `/api/blob/view?pathname=${encodeURIComponent(key)}`,
-              storageKey: key,
-              provider: 'vercel-blob',
-              sizeBytes: buffer.length,
-              mimeType,
-            },
-          };
+          return await uploadVercelBlobWithAccess('private');
         } catch (privateErr) {
           const privMsg = privateErr instanceof Error ? privateErr.message : 'Private Vercel Blob upload failed.';
           return {

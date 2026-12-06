@@ -52,6 +52,16 @@ export function createApiApp() {
   const app = express();
 
   app.set('trust proxy', 1);
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.readableEnded && Object.prototype.hasOwnProperty.call(req, 'body') && req.body !== undefined) {
+      (req as Request & { _body?: boolean })._body = true;
+    }
+    next();
+  });
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 

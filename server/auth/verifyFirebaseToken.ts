@@ -5,11 +5,20 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 
 function readBundledConfig(): { projectId?: string; firestoreDatabaseId?: string } | null {
-  const candidates = [
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../firebase-applet-config.json'),
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../firebase-applet-config.json'),
-    path.resolve(process.cwd(), 'firebase-applet-config.json'),
-  ];
+  const candidates: string[] = [];
+  try {
+    if (typeof import.meta?.url === 'string' && import.meta.url) {
+      const currentDir = path.dirname(fileURLToPath(import.meta.url));
+      candidates.push(
+        path.resolve(currentDir, '../../firebase-applet-config.json'),
+        path.resolve(currentDir, '../firebase-applet-config.json')
+      );
+    }
+  } catch {
+    // Fall back to process.cwd() lookup
+  }
+  candidates.push(path.resolve(process.cwd(), 'firebase-applet-config.json'));
+
   for (const configPath of candidates) {
     try {
       if (fs.existsSync(configPath)) {

@@ -110,7 +110,7 @@ export const ComplaintWizard: React.FC<ComplaintWizardProps> = ({
       lat: location.lat,
       lng: location.lng,
       imageBase64: preparedImage?.base64,
-      imageMimeType: preparedImage?.mimeType,
+      imageMimeType: preparedImage?.aiMimeType,
     });
     setIsAnalyzingPreview(false);
     if (!res.ok || !res.data) {
@@ -144,7 +144,7 @@ export const ComplaintWizard: React.FC<ComplaintWizardProps> = ({
           imageUrl: evidence?.url,
           imageStorageProvider: evidence?.provider,
           imageBase64: preparedImage?.base64,
-          imageMimeType: preparedImage?.mimeType,
+          imageMimeType: preparedImage?.aiMimeType,
           isPublic,
         },
         freshToken
@@ -389,7 +389,7 @@ export const ComplaintWizard: React.FC<ComplaintWizardProps> = ({
               value={evidence}
               onChange={setEvidence}
               onPreparedChange={setPreparedImage}
-              onRequireSignIn={() => void onRequireSignIn()}
+              onRequireSignIn={onRequireSignIn}
             />
 
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-4">

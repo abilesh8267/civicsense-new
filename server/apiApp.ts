@@ -74,8 +74,8 @@ export function createApiApp() {
   });
 
   // 1. Health & service readiness
-  app.get('/api/health', (_req: Request, res: Response) => {
-    const storage = getStorageStatus();
+  app.get('/api/health', (req: Request, res: Response) => {
+    const storage = getStorageStatus(req.headers['x-vercel-oidc-token']);
     const hasGemini = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
     const hasMaps = Boolean(getMapsApiKey());
     res.json({
@@ -96,10 +96,10 @@ export function createApiApp() {
     });
   });
 
-  app.get('/api/upload/status', (_req: Request, res: Response) => {
+  app.get('/api/upload/status', (req: Request, res: Response) => {
     res.json({
       ok: true,
-      data: getStorageStatus(),
+      data: getStorageStatus(req.headers['x-vercel-oidc-token']),
     });
   });
 
@@ -151,7 +151,8 @@ export function createApiApp() {
       req.file.buffer,
       validation.normalizedMime,
       validation.ext,
-      authResult.decoded.uid
+      authResult.decoded.uid,
+      req.headers['x-vercel-oidc-token']
     );
 
     if (!storageResult.ok) {
@@ -186,7 +187,7 @@ export function createApiApp() {
         return;
       }
 
-      const blobRes = await fetchPrivateVercelBlob(pathname);
+      const blobRes = await fetchPrivateVercelBlob(pathname, req.headers['x-vercel-oidc-token']);
       if (!blobRes) {
         res.status(404).json({
           ok: false,

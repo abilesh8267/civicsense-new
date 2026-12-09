@@ -489,11 +489,14 @@ var ALLOWED_MIME_TYPES = /* @__PURE__ */ new Set([
   ""
 ]);
 var MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-function extractCleanEnv(name) {
-  const raw = process.env[name];
+var VERCEL_REQ_CTX_SYMBOL = Symbol.for("@vercel/request-context");
+function cleanString(raw) {
   if (!raw) return null;
   const cleaned = raw.trim().replace(/^["']|["']$/g, "").trim();
   return cleaned.length > 0 ? cleaned : null;
+}
+function extractCleanEnv(name) {
+  return cleanString(process.env[name]);
 }
 function isNonPlaceholderSecret(val, minLength = 8) {
   if (!val || val.length < minLength) return false;
@@ -507,68 +510,98 @@ function isValidVercelBlobTokenFormat(token) {
   return parts.length >= 4 && parts[0] === "vercel" && parts[1] === "blob" && parts[3].length > 0;
 }
 function getCleanBlobToken() {
-  const cleaned = extractCleanEnv("BLOB_READ_WRITE_TOKEN");
-  if (!cleaned || !isValidVercelBlobTokenFormat(cleaned)) {
-    return null;
+  const direct = extractCleanEnv("BLOB_READ_WRITE_TOKEN");
+  if (direct && isValidVercelBlobTokenFormat(direct)) {
+    return direct;
   }
-  return cleaned;
-}
-function hasVercelOidcBlobConfig() {
-  return Boolean(extractCleanEnv("VERCEL_OIDC_TOKEN") && extractCleanEnv("BLOB_STORE_ID"));
-}
-function getCloudinaryConfig() {
-  const cloudName = extractCleanEnv("CLOUDINARY_CLOUD_NAME");
-  const apiKey = extractCleanEnv("CLOUDINARY_API_KEY");
-  const apiSecret = extractCleanEnv("CLOUDINARY_API_SECRET");
-  if (isNonPlaceholderSecret(cloudName, 3) && isNonPlaceholderSecret(apiKey, 8) && isNonPlaceholderSecret(apiSecret, 10)) {
-    return { cloudName, apiKey, apiSecret };
+  for (const [key, rawVal] of Object.entries(process.env)) {
+    if (!key.endsWith("_READ_WRITE_TOKEN")) continue;
+    const cleaned = cleanString(rawVal);
+    if (cleaned && isValidVercelBlobTokenFormat(cleaned)) {
+      return cleaned;
+    }
   }
   return null;
 }
-function getSupabaseConfig() {
-  const url = extractCleanEnv("SUPABASE_URL");
-  const serviceKey = extractCleanEnv("SUPABASE_SERVICE_ROLE_KEY");
-  const bucket = extractCleanEnv("SUPABASE_STORAGE_BUCKET") || "civicsense-images";
-  if (url && /^https:\/\/.+/i.test(url) && isNonPlaceholderSecret(serviceKey, 20)) {
-    return { url, serviceKey, bucket };
+function getCleanBlobStoreId() {
+  const direct = extractCleanEnv("BLOB_STORE_ID") || extractCleanEnv("VERCEL_BLOB_STORE_ID");
+  if (isNonPlaceholderSecret(direct, 8)) {
+    return direct;
+  }
+  for (const [key, rawVal] of Object.entries(process.env)) {
+    if (!key.endsWith("_BLOB_STORE_ID") && !key.endsWith("_STORE_ID")) continue;
+    const cleaned = cleanString(rawVal);
+    if (isNonPlaceholderSecret(cleaned, 8) && (key.endsWith("_BLOB_STORE_ID") || cleaned.startsWith("store_"))) {
+      return cleaned;
+    }
   }
   return null;
 }
-function getStorageStatus() {
+function extractVercelOidcToken(requestOidcHeader) {
+  if (typeof requestOidcHeader === "string") {
+    const cleaned = cleanString(requestOidcHeader);
+    if (cleaned) return cleaned;
+  } else if (Array.isArray(requestOidcHeader) && requestOidcHeader.length > 0) {
+    const cleaned = cleanString(requestOidcHeader[0]);
+    if (cleaned) return cleaned;
+  }
+  const fromContext = (() => {
+    try {
+      const ctx = globalThis[VERCEL_REQ_CTX_SYMBOL]?.get?.();
+      return cleanString(ctx?.headers?.["x-vercel-oidc-token"]);
+    } catch {
+      return null;
+    }
+  })();
+  if (fromContext) return fromContext;
+  return extractCleanEnv("VERCEL_OIDC_TOKEN");
+}
+function resolveVercelBlobAuthConfig(requestOidcHeader) {
+  const blobToken = getCleanBlobToken();
+  if (blobToken) {
+    return { kind: "readWrite", token: blobToken };
+  }
+  const oidcToken = extractVercelOidcToken(requestOidcHeader);
+  const storeId = getCleanBlobStoreId();
+  if (oidcToken && storeId) {
+    return { kind: "oidc", oidcToken, storeId };
+  }
+  return null;
+}
+function getStorageStatus(requestOidcHeader) {
   const rawBlobToken = extractCleanEnv("BLOB_READ_WRITE_TOKEN");
-  if (getCleanBlobToken() || hasVercelOidcBlobConfig()) {
+  const blobAuth = resolveVercelBlobAuthConfig(requestOidcHeader);
+  const oidcToken = extractVercelOidcToken(requestOidcHeader);
+  const storeId = getCleanBlobStoreId();
+  const diagnostics = {
+    hasReadWriteToken: Boolean(blobAuth?.kind === "readWrite"),
+    hasOidcToken: Boolean(oidcToken),
+    hasBlobStoreId: Boolean(storeId),
+    isVercelEnv: Boolean(process.env.VERCEL)
+  };
+  if (blobAuth) {
     return {
       configured: true,
       provider: "vercel-blob",
       supportedFormats: ["JPG", "JPEG", "PNG", "WebP"],
       maxFileSizeBytes: MAX_UPLOAD_BYTES,
-      setupInstructions: "Vercel Blob storage is active."
+      setupInstructions: blobAuth.kind === "oidc" ? "Vercel Blob storage is active via Vercel OIDC." : "Vercel Blob storage is active.",
+      diagnostics
     };
   }
-  if (getCloudinaryConfig()) {
-    return {
-      configured: true,
-      provider: "cloudinary",
-      supportedFormats: ["JPG", "JPEG", "PNG", "WebP"],
-      maxFileSizeBytes: MAX_UPLOAD_BYTES,
-      setupInstructions: "Cloudinary persistent storage is active."
-    };
-  }
-  if (getSupabaseConfig()) {
-    return {
-      configured: true,
-      provider: "supabase",
-      supportedFormats: ["JPG", "JPEG", "PNG", "WebP"],
-      maxFileSizeBytes: MAX_UPLOAD_BYTES,
-      setupInstructions: "Supabase Storage is active."
-    };
+  let setupInstructions = "Vercel Blob credentials were not detected for this environment. Connect civicsense-blob to the Production environment in Vercel Storage (providing BLOB_READ_WRITE_TOKEN, or BLOB_STORE_ID with Vercel OIDC) and redeploy.";
+  if (rawBlobToken) {
+    setupInstructions = "BLOB_READ_WRITE_TOKEN is present in this environment, but its value is a placeholder/invalid token (expected vercel_blob_rw_<storeId>_... from Vercel Storage). Assign the real civicsense-blob credential in Vercel Storage and redeploy.";
+  } else if (oidcToken && !storeId) {
+    setupInstructions = "Vercel OIDC token is present, but neither BLOB_READ_WRITE_TOKEN nor BLOB_STORE_ID is assigned to this Production deployment. Connect civicsense-blob to the Production environment in Vercel Storage (or add BLOB_READ_WRITE_TOKEN) and redeploy.";
   }
   return {
     configured: false,
     provider: null,
     supportedFormats: ["JPG", "JPEG", "PNG", "WebP"],
     maxFileSizeBytes: MAX_UPLOAD_BYTES,
-    setupInstructions: rawBlobToken ? "BLOB_READ_WRITE_TOKEN is present in this environment, but its value is a placeholder/invalid token (expected vercel_blob_rw_<storeId>_... from Vercel Storage). Add your real Vercel Blob token in secrets or deploy to Vercel." : "Add BLOB_READ_WRITE_TOKEN (Vercel Blob), CLOUDINARY_CLOUD_NAME/CLOUDINARY_API_KEY/CLOUDINARY_API_SECRET, or SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY in environment secrets to enable persistent photo uploads."
+    setupInstructions,
+    diagnostics
   };
 }
 function validateImageBuffer(buffer, declaredMime) {
@@ -593,28 +626,28 @@ function validateImageBuffer(buffer, declaredMime) {
   if (isWebp) return { valid: true, normalizedMime: "image/webp", ext: "webp" };
   return { valid: false, error: "File contents do not match a valid JPG, PNG, or WebP image." };
 }
-async function fetchPrivateVercelBlob(pathname) {
-  const blobToken = getCleanBlobToken();
-  if (!blobToken && !hasVercelOidcBlobConfig()) {
+async function fetchPrivateVercelBlob(pathname, requestOidcHeader) {
+  const blobAuth = resolveVercelBlobAuthConfig(requestOidcHeader);
+  if (!blobAuth) {
     return null;
   }
   return get(pathname, {
     access: "private",
-    ...blobToken ? { token: blobToken } : {}
+    ...blobAuth.kind === "readWrite" ? { token: blobAuth.token } : { oidcToken: blobAuth.oidcToken, storeId: blobAuth.storeId }
   });
 }
-async function uploadToPersistentCloudStorage(buffer, mimeType, ext, userId) {
+async function uploadToPersistentCloudStorage(buffer, mimeType, ext, userId, requestOidcHeader) {
   const safeUid = userId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "citizen";
   const uniqueName = `civicsense/${safeUid}/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
-  const blobToken = getCleanBlobToken();
-  if (blobToken || hasVercelOidcBlobConfig()) {
+  const blobAuth = resolveVercelBlobAuthConfig(requestOidcHeader);
+  if (blobAuth) {
     const preferPrivate = extractCleanEnv("BLOB_ACCESS")?.toLowerCase() === "private" || extractCleanEnv("VERCEL_BLOB_ACCESS")?.toLowerCase() === "private";
     const uploadVercelBlobWithAccess = async (access) => {
       const result = await put(uniqueName, buffer, {
         access,
         contentType: mimeType,
         addRandomSuffix: false,
-        ...blobToken ? { token: blobToken } : {}
+        ...blobAuth.kind === "readWrite" ? { token: blobAuth.token } : { oidcToken: blobAuth.oidcToken, storeId: blobAuth.storeId }
       });
       if (!result?.url) {
         return {
@@ -653,12 +686,20 @@ async function uploadToPersistentCloudStorage(buffer, mimeType, ext, userId) {
           };
         }
       }
+      if (/OIDC is enabled for this project, but not for/i.test(rawMessage)) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: "VERCEL_BLOB_OIDC_ENV_ERROR",
+          error: "Vercel OIDC is not enabled for this environment. Enable OIDC for Production or add BLOB_READ_WRITE_TOKEN in Vercel Environment Variables."
+        };
+      }
       if (err instanceof BlobAccessError) {
         return {
           ok: false,
           status: 502,
           errorCode: "VERCEL_BLOB_ACCESS_ERROR",
-          error: "Vercel Blob rejected the upload token. Verify BLOB_READ_WRITE_TOKEN is valid for this store."
+          error: "Vercel Blob rejected the upload credentials. Verify BLOB_READ_WRITE_TOKEN or store connection is valid."
         };
       }
       if (err instanceof BlobStoreNotFoundError) {
@@ -709,103 +750,11 @@ async function uploadToPersistentCloudStorage(buffer, mimeType, ext, userId) {
       };
     }
   }
-  const cloudinary = getCloudinaryConfig();
-  if (cloudinary) {
-    try {
-      const timestamp = Math.floor(Date.now() / 1e3);
-      const folder = `civicsense/${safeUid}`;
-      const signaturePayload = `folder=${folder}&timestamp=${timestamp}${cloudinary.apiSecret}`;
-      const signature = crypto.createHash("sha1").update(signaturePayload).digest("hex");
-      const form = new FormData();
-      form.append("file", new Blob([new Uint8Array(buffer)], { type: mimeType }), `evidence.${ext}`);
-      form.append("api_key", cloudinary.apiKey);
-      form.append("timestamp", String(timestamp));
-      form.append("folder", folder);
-      form.append("signature", signature);
-      const res = await fetch(
-        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudinary.cloudName)}/image/upload`,
-        {
-          method: "POST",
-          body: form
-        }
-      );
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.secure_url) {
-        return {
-          ok: false,
-          status: 502,
-          errorCode: "CLOUDINARY_ERROR",
-          error: json.error?.message || `Cloudinary upload failed (${res.status}).`
-        };
-      }
-      return {
-        ok: true,
-        data: {
-          url: json.secure_url,
-          storageKey: json.public_id || uniqueName,
-          provider: "cloudinary",
-          sizeBytes: buffer.length,
-          mimeType
-        }
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        status: 502,
-        errorCode: "CLOUDINARY_ERROR",
-        error: err instanceof Error ? err.message.slice(0, 220) : "Cloudinary upload failed."
-      };
-    }
-  }
-  const supabase = getSupabaseConfig();
-  if (supabase) {
-    try {
-      const cleanBase = supabase.url.replace(/\/+$/, "");
-      const uploadUrl = `${cleanBase}/storage/v1/object/${encodeURIComponent(supabase.bucket)}/${uniqueName}`;
-      const res = await fetch(uploadUrl, {
-        method: "POST",
-        headers: {
-          apikey: supabase.serviceKey,
-          Authorization: `Bearer ${supabase.serviceKey}`,
-          "Content-Type": mimeType,
-          "x-upsert": "false"
-        },
-        body: new Uint8Array(buffer)
-      });
-      if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        return {
-          ok: false,
-          status: 502,
-          errorCode: "SUPABASE_STORAGE_ERROR",
-          error: `Supabase Storage upload failed (${res.status}). ${detail.slice(0, 200)}`.trim()
-        };
-      }
-      const publicUrl = `${cleanBase}/storage/v1/object/public/${encodeURIComponent(supabase.bucket)}/${uniqueName}`;
-      return {
-        ok: true,
-        data: {
-          url: publicUrl,
-          storageKey: uniqueName,
-          provider: "supabase",
-          sizeBytes: buffer.length,
-          mimeType
-        }
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        status: 502,
-        errorCode: "SUPABASE_STORAGE_ERROR",
-        error: err instanceof Error ? err.message.slice(0, 220) : "Supabase Storage upload failed."
-      };
-    }
-  }
   return {
     ok: false,
     status: 503,
     errorCode: "STORAGE_NOT_CONFIGURED",
-    error: getStorageStatus().setupInstructions
+    error: getStorageStatus(requestOidcHeader).setupInstructions
   };
 }
 
@@ -850,8 +799,8 @@ function createApiApp() {
       files: 1
     }
   });
-  app2.get("/api/health", (_req, res) => {
-    const storage = getStorageStatus();
+  app2.get("/api/health", (req, res) => {
+    const storage = getStorageStatus(req.headers["x-vercel-oidc-token"]);
     const hasGemini = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "MY_GEMINI_API_KEY");
     const hasMaps = Boolean(getMapsApiKey());
     res.json({
@@ -871,10 +820,10 @@ function createApiApp() {
       }
     });
   });
-  app2.get("/api/upload/status", (_req, res) => {
+  app2.get("/api/upload/status", (req, res) => {
     res.json({
       ok: true,
-      data: getStorageStatus()
+      data: getStorageStatus(req.headers["x-vercel-oidc-token"])
     });
   });
   const requireAuthHeaderSync = (req, res, next) => {
@@ -920,7 +869,8 @@ function createApiApp() {
       req.file.buffer,
       validation.normalizedMime,
       validation.ext,
-      authResult.decoded.uid
+      authResult.decoded.uid,
+      req.headers["x-vercel-oidc-token"]
     );
     if (!storageResult.ok) {
       res.status(storageResult.status).json({
@@ -949,7 +899,7 @@ function createApiApp() {
         });
         return;
       }
-      const blobRes = await fetchPrivateVercelBlob(pathname);
+      const blobRes = await fetchPrivateVercelBlob(pathname, req.headers["x-vercel-oidc-token"]);
       if (!blobRes) {
         res.status(404).json({
           ok: false,
